@@ -39,12 +39,13 @@ export const adminAuthApi = {
   },
 
   checkAuth(): Promise<AdminUser> {
-    return fetcher<AdminUser>("/admin/auth/check");
+    return fetcher<AdminUser>("/admin/auth/check", { redirectOnUnauthorized: false });
   },
 
   logout(): Promise<void> {
     return fetcher<void>("/admin/auth/logout", {
       method: "POST",
+      redirectOnUnauthorized: false,
     });
   },
 };
