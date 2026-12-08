@@ -131,37 +131,6 @@ function mergeCookieHeader(
     .join("; ");
 }
 
-async function appendSetCookiesToSsrResponse(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  event: any,
-  response: Response,
-): Promise<void> {
-  if (!import.meta.env.SSR || !event) {
-    return;
-  }
-
-  const setCookies = getSetCookiesFromResponse(response);
-  if (setCookies.length === 0) {
-    return;
-  }
-
-  try {
-    const { appendResponseHeader } = await import("vinxi/http");
-    const isResponseFinished =
-      event.nativeEvent.node.res.headersSent ||
-      event.nativeEvent.node.res.writableEnded;
-
-    if (isResponseFinished) {
-      return;
-    }
-
-    for (const cookie of setCookies) {
-      appendResponseHeader(event.nativeEvent, "Set-Cookie", cookie);
-    }
-  } catch {
-    // Cookie sync is best-effort during SSR.
-  }
-}
 
 export async function fetcher<T>(
   endpoint: string,
@@ -255,7 +224,10 @@ export async function fetcher<T>(
       }
 
       if (outcome === "retry") {
-        await appendSetCookiesToSsrResponse(event, refreshed);
+        if (import.meta.env.SSR && event) {
+          const { propagateSetCookies } = await import("./api-client.server");
+          propagateSetCookies(event, refreshed);
+        }
         const retryHeaders = new Headers(headers);
         const refreshedCookies = getSetCookiesFromResponse(refreshed);
         if (import.meta.env.SSR && refreshedCookies.length > 0) {
@@ -277,7 +249,10 @@ export async function fetcher<T>(
       }
     }
 
-    await appendSetCookiesToSsrResponse(event, response);
+    if (import.meta.env.SSR && event) {
+      const { propagateSetCookies } = await import("./api-client.server");
+      propagateSetCookies(event, response);
+    }
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
