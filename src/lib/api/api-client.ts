@@ -1,6 +1,6 @@
 import { config } from "~/lib/config";
 import { ApiError } from "./types";
-import { createRefreshCoordinator, classifyRefresh } from "./refresh-coordinator";
+import { createRefreshCoordinator, classifyRefresh, refreshAcrossTabs } from "./refresh-coordinator";
 
 export interface FetchOptions extends RequestInit {
   params?: Record<string, string | number | boolean | undefined>;
@@ -197,8 +197,17 @@ export async function fetcher<T>(
       const refreshHeaders = new Headers();
       const cookieHeader = headers.get("cookie");
       if (cookieHeader) refreshHeaders.set("cookie", cookieHeader);
-      const xsrf = getUniversalCookie("xsrf-token", refreshHeaders);
-      if (xsrf) refreshHeaders.set("X-XSRF-TOKEN", xsrf);
+      const refresh = () => {
+        const xsrf = getUniversalCookie("xsrf-token", refreshHeaders);
+        if (xsrf) refreshHeaders.set("X-XSRF-TOKEN", xsrf);
+        return fetch(buildURL("/admin/auth/refresh"), {
+          method: "POST",
+          credentials: "include",
+          headers: refreshHeaders,
+          cache: "no-store",
+          signal: AbortSignal.timeout(getRequestTimeout()),
+        });
+      };
 
       let refreshed: Response;
       try {
@@ -206,13 +215,19 @@ export async function fetcher<T>(
           import.meta.env.SSR,
           event?.request,
           cookieHeader ?? "",
-          () => fetch(buildURL("/admin/auth/refresh"), {
-            method: "POST",
-            credentials: "include",
-            headers: refreshHeaders,
-            cache: "no-store",
-            signal: AbortSignal.timeout(getRequestTimeout()),
-          }),
+          () => {
+            if (import.meta.env.SSR || typeof navigator === "undefined" || !navigator.locks) return refresh();
+            return refreshAcrossTabs(
+              (operation) => navigator.locks.request("aponika-admin-refresh", { signal: AbortSignal.timeout(getRequestTimeout()) }, operation),
+              () => fetch(buildURL("/admin/auth/check"), {
+                credentials: "include",
+                cache: "no-store",
+                signal: AbortSignal.timeout(getRequestTimeout()),
+              }),
+              refresh,
+              (result) => result.status,
+            );
+          },
         );
       } catch {
         throw new ApiError("Session verification temporarily unavailable", 503);

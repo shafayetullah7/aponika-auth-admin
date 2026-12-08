@@ -34,3 +34,20 @@ export function classifyRefresh(status: number): "retry" | "unauthorized" | "una
   if (status === 401) return "unauthorized";
   return "unavailable";
 }
+
+/** Cross-tab coordination for browser requests on the same origin.
+ * Recheck the read-only session endpoint while holding the lock; a different
+ * tab may already have refreshed the HttpOnly cookies. No tokens cross tabs.
+ */
+export async function refreshAcrossTabs<T>(
+  lock: ((operation: () => Promise<T>) => Promise<T>) | undefined,
+  check: () => Promise<T>,
+  refresh: () => Promise<T>,
+  status: (value: T) => number,
+): Promise<T> {
+  if (!lock) return refresh();
+  return lock(async () => {
+    const current = await check();
+    return status(current) === 401 ? refresh() : current;
+  });
+}
